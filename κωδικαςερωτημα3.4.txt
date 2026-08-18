@@ -1,0 +1,95 @@
+import cv2
+import numpy as np
+import matplotlib.pyplot as plt
+import os
+
+
+def ransac_analysis_and_visualize(img1_path, img2_path)
+    img1 = cv2.imread(img1_path)
+    img2 = cv2.imread(img2_path)
+
+    if img1 is None or img2 is None:
+        print(f"Σφάλμα: Δεν βρέθηκαν οι εικόνες {img1_path} ή {img2_path}")
+        return
+
+    # Resize
+    scale = 0.3
+    img1 = cv2.resize(img1, (0, 0), fx=scale, fy=scale)
+    img2 = cv2.resize(img2, (0, 0), fx=scale, fy=scale)
+
+    #SIFT & Matching (Lowe's Ratio Test)
+    sift = cv2.SIFT_create()
+    kp1, des1 = sift.detectAndCompute(img1, None)
+    kp2, des2 = sift.detectAndCompute(img2, None)
+
+    bf = cv2.BFMatcher()
+    matches = bf.knnMatch(des1, des2, k=2)
+
+    good_matches = []
+    for m, n in matches:
+        if m.distance < 0.75 * n.distance:
+            good_matches.append(m)
+
+    #Εφαρμογή RANSAC
+    if len(good_matches) < 4:
+        print("Δεν υπάρχουν αρκετά σημεία για ομογραφία!")
+        return
+
+    src_pts = np.float32([kp1[m.queryIdx].pt for m in good_matches]).reshape(-1, 1, 2)
+    dst_pts = np.float32([kp2[m.trainIdx].pt for m in good_matches]).reshape(-1, 1, 2)
+
+    #Υπολογισμός Ομογραφίας,Μάσκας Inliers
+    H, mask = cv2.findHomography(src_pts, dst_pts, cv2.RANSAC, 5.0)
+
+    #ΥΠΟΛΟΓΙΣΜΟΣ ΠΟΣΟΣΤΩΝ
+    matches_mask = mask.ravel().tolist()  # Λίστα με 1 (inlier) και 0 (outlier)
+    inliers_count = np.sum(matches_mask)  # Πόσα είναι τα 1
+    total_matches = len(good_matches)  # Πόσα ήταν όλα μαζί
+    accuracy = (inliers_count / total_matches) * 100  
+
+    print(f"Ζεύγος: {os.path.basename(img1_path)} vs {os.path.basename(img2_path)} ---")
+    print(f"1. Συνολικά καλά ταιριάσματα (Lowe): {total_matches}")
+    print(f"2. RANSAC Inliers (Αληθή): {int(inliers_count)}")
+    print(f"3. RANSAC Outliers (Ψευδή): {total_matches - int(inliers_count)}")
+    print(f"4. Ποσοστό Αληθών Ταιριασμάτων: {accuracy:.2f}%") 
+    print(f"5. Πίνακας Ομογραφίας H:\n{H}\n")
+
+    #ΟΠΤΙΚΟΠΟΙΗΣΗ
+    draw_params_before = dict(matchColor=(255, 0, 0),  # Κόκκινο για το "Πριν"
+                              singlePointColor=None,
+                              flags=2)
+    img_before = cv2.drawMatches(img1, kp1, img2, kp2, good_matches, None, **draw_params_before)
+
+    #μάσκα για να κρύψουμε τα outliers
+    draw_params_after = dict(matchColor=(0, 255, 0),  # Πράσινο για το "Μετά"
+                             singlePointColor=None,
+                             matchesMask=matches_mask, 
+                             flags=2)
+    img_after = cv2.drawMatches(img1, kp1, img2, kp2, good_matches, None, **draw_params_after)
+
+    # Εμφάνιση 
+    plt.figure(figsize=(15, 6))
+
+    plt.subplot(1, 2, 1)
+    plt.imshow(cv2.cvtColor(img_before, cv2.COLOR_BGR2RGB))
+    plt.title(f"ΠΡΙΝ το RANSAC (Total: {total_matches})")
+    plt.axis('off')
+
+    plt.subplot(1, 2, 2)
+    plt.imshow(cv2.cvtColor(img_after, cv2.COLOR_BGR2RGB))
+    plt.title(f"ΜΕΤΑ το RANSAC (Inliers: {int(inliers_count)})")
+    plt.axis('off')
+
+    plt.show()
+
+
+base_dir = os.path.dirname(os.path.abspath(__file__))
+image_folder = os.path.join(base_dir, 'images')
+
+
+for name1, name2 in pairs_to_check:
+    path1 = os.path.join(image_folder, name1)
+    path2 = os.path.join(image_folder, name2)
+
+    if os.path.exists(path1) and os.path.exists(path2):
+        ransac_analysis_and_visualize(path1, path2)

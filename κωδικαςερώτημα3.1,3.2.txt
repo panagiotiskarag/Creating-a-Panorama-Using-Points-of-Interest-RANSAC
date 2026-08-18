@@ -1,0 +1,75 @@
+import cv2
+import matplotlib.pyplot as plt
+import os
+
+
+#ΣΥΝΑΡΤΗΣΗ: Detect & Describe
+def detect_and_describe(image_path, method='SIFT'):
+    
+    # Φόρτωση εικόνας
+    img = cv2.imread(image_path)
+    if img is None:
+        print(f"Error: Δεν βρέθηκε η εικόνα {image_path}")
+        return None, None, None, None
+
+    # Αλλαγή μεγέθους για να χωράει στην οθόνη
+    width = int(img.shape[1] * scale_percent / 100)
+    height = int(img.shape[0] * scale_percent / 100)
+    img = cv2.resize(img, (width, height))
+
+    # Μετατροπή σε Grayscale
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+
+    # Επιλογή Αλγορίθμου (SIFT)
+    if method == 'SIFT':
+        # Δημιουργία αντικειμένου SIFT
+        detector = cv2.SIFT_create()
+
+    # Εύρεση Keypoints, Descriptors
+    keypoints, descriptors = detector.detectAndCompute(gray, None)
+
+    # Σχεδίαση των σημείων πάνω στην εικόνα
+    img_with_kp = cv2.drawKeypoints(img, keypoints, None,
+                                    flags=cv2.DRAW_MATCHES_FLAGS_DRAW_RICH_KEYPOINTS)
+
+    return img_with_kp, keypoints, descriptors, img
+
+image_folder = os.path.join(base_dir, 'images')
+
+
+image_files = ['img1.jpg', 'img2.jpg', 'img3.jpg', 'img4.jpg']
+
+plt.figure(figsize=(20, 10))
+plt.suptitle("Εντοπισμός Σημείων Ενδιαφέροντος (SIFT)", fontsize=16)
+
+print(f"{'=' * 20} ΑΠΟΤΕΛΕΣΜΑΤΑ ΠΕΡΙΓΡΑΦΕΩΝ (ΒΗΜΑ 3.2) {'=' * 20}")
+
+for i, filename in enumerate(image_files):
+    path = os.path.join(image_folder, filename)
+
+
+    if not os.path.exists(path):
+        print(f"Το αρχείο {filename} δεν βρέθηκε στο {image_folder}")
+        continue
+
+    # Κλήση της συνάρτησης
+    img_kp, kp, des, original_img = detect_and_describe(path, method='SIFT')
+
+    if img_kp is not None:
+        #ΕΚΤΥΠΩΣΗ ΣΤΟΙΧΕΙΩΝ (για το 3.2)
+        print(f"\nΕικόνα {i + 1}: {filename}")
+        print(f" -> Πλήθος Keypoints: {len(kp)}")
+        print(f" -> Μέγεθος Πίνακα Descriptors: {des.shape} (Γραμμές=Σημεία, Στήλες=128)")
+        print(f" -> Δείγμα Descriptor (πρώτες 10 τιμές του 1ου σημείου):")
+        print(f"    {des[0][:10]}")
+
+        # ΕΜΦΑΝΙΣΗ ΕΙΚΟΝΑΣ
+        plt.subplot(1, 4, i + 1)
+        # Μετατροπή BGR σε RGB για σωστά χρώματα στο Matplotlib
+        plt.imshow(cv2.cvtColor(img_kp, cv2.COLOR_BGR2RGB))
+        plt.title(f"Image {i + 1}\n{len(kp)} Keypoints")
+        plt.axis('off')
+
+print(f"\n{'=' * 65}")
+plt.tight_layout()
+plt.show()

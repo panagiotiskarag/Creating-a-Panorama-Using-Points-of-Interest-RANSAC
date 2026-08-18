@@ -1,0 +1,160 @@
+import cv2
+import numpy as np
+import os
+
+SHOW_WINDOW = True
+
+def get_homography_safe(img_src, img_dst, name_src, name_dst):
+    print(f" -> Ταίριασμα {name_src} με {name_dst}...")
+
+    #SIFT
+    sift = cv2.SIFT_create()
+    kp1, des1 = sift.detectAndCompute(img_src, None)
+    kp2, des2 = sift.detectAndCompute(img_dst, None)
+
+    if des1 is None or des2 is None:
+        print(" Δεν βρέθηκαν descriptors")
+        return None
+
+    # Matching
+    bf = cv2.BFMatcher()
+    matches = bf.knnMatch(des1, des2, k=2)
+
+    good = []
+    for m, n in matches:
+        if m.distance < 0.70 * n.distance:
+            good.append(m)
+
+    print(f" Βρέθηκαν {len(good)} καλά κοινά σημεία.")
+
+    if len(good) < 4:
+        print("Πολύ λίγα κοινά σημεία")
+        return None
+
+    #RANSAC Homography
+    src_pts = np.float32([kp1[m.queryIdx].pt for m in good]).reshape(-1, 1, 2)
+    dst_pts = np.float32([kp2[m.trainIdx].pt for m in good]).reshape(-1, 1, 2)
+
+    H, mask = cv2.findHomography(src_pts, dst_pts, cv2.RANSAC, 5.0)
+
+    if H is None:
+        print(" Η εύρεση ομογραφίας απέτυχε.")
+    else:
+        print("Ομογραφία υπολογίστηκε.")
+
+    return H
+
+
+def stitch_centered_robust(img_left, img_center, img_right):
+    # Ομογραφίες προς το κέντρο
+    print("\n Υπολογισμός Μετασχηματισμών")
+    H_L = get_homography_safe(img_left, img_center, "Αριστερή", "Κεντρική")
+    H_R = get_homography_safe(img_right, img_center, "Δεξιά", "Κεντρική")
+
+    if H_L is None or H_R is None:
+        print("απέτυχε η ομογραφία.")
+        return None
+
+    #Υπολογισμός Καμβά
+    print("\n Υπολογισμός Διαστάσεων Καμβά ")
+    h_c, w_c = img_center.shape[:2]
+    h_l, w_l = img_left.shape[:2]
+    h_r, w_r = img_right.shape[:2]
+
+    # Γωνίες
+    corners_c = np.float32([[0, 0], [0, h_c], [w_c, h_c], [w_c, 0]]).reshape(-1, 1, 2)
+    corners_l = np.float32([[0, 0], [0, h_l], [w_l, h_l], [w_l, 0]]).reshape(-1, 1, 2)
+    corners_r = np.float32([[0, 0], [0, h_r], [w_r, h_r], [w_r, 0]]).reshape(-1, 1, 2)
+
+    # Μετασχηματισμός γωνιών
+    corners_l_trans = cv2.perspectiveTransform(corners_l, H_L)
+    corners_r_trans = cv2.perspectiveTransform(corners_r, H_R)
+
+    # Ενωση όλων για εύρεση ορίων
+    all_corners = np.concatenate((corners_c, corners_l_trans, corners_r_trans), axis=0)
+
+    [xmin, ymin] = np.int32(all_corners.min(axis=0).ravel() - 0.5)
+    [xmax, ymax] = np.int32(all_corners.max(axis=0).ravel() + 0.5)
+
+    width = xmax - xmin
+    height = ymax - ymin
+    print(f"Διαστάσεις νέου πανοράματος: {width}x{height}")
+
+    
+    if width > 10000 or height > 10000:
+        print("Το αποτέλεσμα είναι υπερβολικά μεγάλο")
+        return None
+
+    # Πίνακας Μετατόπισης 
+    T = np.array([[1, 0, -xmin], [0, 1, -ymin], [0, 0, 1]], dtype=np.float32)
+
+    H_L_final = T.dot(H_L)
+    H_R_final = T.dot(H_R)
+    H_C_final = T  # Η κεντρική μετατοπίζεται
+
+    #Warping
+    print("\nΣύνθεση Εικόνων (Warping) ---")
+    output_size = (width, height)
+
+    #Warping
+    img_l_warped = cv2.warpPerspective(img_left, H_L_final, output_size)
+    img_c_warped = cv2.warpPerspective(img_center, H_C_final, output_size)
+    img_r_warped = cv2.warpPerspective(img_right, H_R_final, output_size)
+
+    #Blending
+    panorama = np.zeros((height, width, 3), dtype=np.uint8)
+
+    #Μάσκες
+    mask_l = cv2.cvtColor(img_l_warped, cv2.COLOR_BGR2GRAY) > 0
+    mask_r = cv2.cvtColor(img_r_warped, cv2.COLOR_BGR2GRAY) > 0
+    mask_c = cv2.cvtColor(img_c_warped, cv2.COLOR_BGR2GRAY) > 0
+
+    #Αντιγραφή
+    panorama[mask_l] = img_l_warped[mask_l]
+    panorama[mask_r] = img_r_warped[mask_r]
+    panorama[mask_c] = img_c_warped[mask_c]
+
+    return panorama
+
+
+
+base_dir = os.path.dirname(os.path.abspath(__file__))
+image_folder = os.path.join(base_dir, 'images')
+
+print(f"Φάκελος εργασίας: {image_folder}")
+
+
+
+names = ['img1.JPG', 'img2.JPG', 'img3.JPG']
+
+images = []
+for name in names:
+    path = os.path.join(image_folder, name)
+    if not os.path.exists(path):
+        print(f"Δεν βρέθηκε το αρχείο {name}")
+    else:
+        img = cv2.imread(path)
+        if img is None:
+            print(f"Δεν ανοιξε το {name}")
+        else:
+            # Resize
+            img = cv2.resize(img, (0, 0), fx=0.3, fy=0.3)
+            images.append(img)
+            print(f" Φορτώθηκε: {name}")
+
+if len(images) == 3:
+    result = stitch_centered_robust(images[0], images[1], images[2])
+
+    if result is not None:
+        save_path = os.path.join(base_dir, 'final_panorama_robust.jpg')
+        cv2.imwrite(save_path, result)
+        print(f"\nΤο πανόραμα αποθηκεύτηκε: {save_path}")
+
+        if SHOW_WINDOW:
+            cv2.imshow("Panorama", result)
+            cv2.waitKey(0)
+            cv2.destroyAllWindows()
+    else:
+        print("\nΗ διαδικασία απέτυχε.")
+else:
+    print("\n Δεν φορτώθηκαν σωστά οι εικόνες.")
